@@ -32,9 +32,43 @@ http.createServer((req,res)=>{
       json(200,{token:key,id:u.id,color:u.color,ban:u.ban,online:onlineCount()});
     });return;
   }
+  if(req.method==='POST'&&req.url==='/api/mp'){
+    let body='';req.on('data',d=>{body+=d;if(body.length>8000)req.destroy()});
+    req.on('end',()=>{let q;try{q=JSON.parse(body)}catch{return json(400,{})}
+      if(!ready||typeof q?.token!=='string'||!Object.hasOwn(db.users,q.token)||db.users[q.token].ban)return json(403,{});
+      reqs.push(Date.now());online.set(q.token,Date.now());json(200,mp(q));});return;
+  }
   if(req.url==='/'||req.url==='/index.html'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Content-Encoding':'gzip'});return res.end(page)}
   json(404,{});
 }).listen(PORT,()=>console.log('port',PORT));
+
+// ===== Онлайн-матч: одна комната, первый игрок ведёт ботов и раунды =====
+const room=new Map();let world=null,joined=0;
+function mp(q){
+  const t=Date.now();for(const[k,p]of room)if(t-p.last>4000)room.delete(k);
+  if(!room.size)world=null;
+  let me=room.get(q.token);
+  if(q.leave){room.delete(q.token);return{}}
+  if(q.join){
+    room.delete(q.token);
+    const used=s=>[...room.values()].filter(p=>p.team===s).map(p=>p.slot);
+    let team=q.want==='ct'?'ct':'t';const o=team==='t'?'ct':'t';
+    if(used(team).length>=5||used(team).length>used(o).length+1)team=o;
+    const slot=[0,1,2,3,4].find(i=>!used(team).includes(i));
+    if(slot===undefined)return{full:true};
+    if(!room.size)world=null;
+    room.set(q.token,{team,slot,key:team+slot,order:++joined,last:t,ev:[],s:null,ping:0,name:''});
+    return{team,slot};
+  }
+  if(!me)return{gone:true};
+  me.last=t;me.name=String(q.name||'').replace(/[<>&"'`]/g,'').slice(0,16)||'Игрок';
+  me.ping=Math.min(9999,Math.max(0,q.ping|0));me.s=q.s;
+  const alive=[...room.values()].filter(p=>t-p.last<2500).sort((a,b)=>a.order-b.order),host=alive[0]===me;
+  if(host&&q.w)world=q.w;
+  if(!host&&alive[0])for(const e of(Array.isArray(q.ev)?q.ev.slice(0,20):[]))if(alive[0].ev.length<100&&typeof e?.h==='string')alive[0].ev.push({h:e.h,d:e.d,w:e.w,hd:!!e.hd,from:me.key});
+  const ev=me.ev.splice(0);
+  return{host,online:onlineCount(),world:host?null:world,ev,players:[...room.values()].filter(p=>p!==me).map(p=>({key:p.key,name:p.name,ping:p.ping,s:host?p.s:null}))};
+}
 
 // ===== Telegram-бот =====
 const tg=async(m,p)=>(await fetch(`https://api.telegram.org/bot${TOKEN}/${m}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)})).json();
@@ -44,8 +78,8 @@ let st=null;
 function status(){
   const t=Date.now();reqs=reqs.filter(x=>t-x<60000);
   const all=Object.values(db.users),mb=Math.round(process.memoryUsage().rss/1048576),rpm=reqs.length;
-  const load=mb>450||rpm>3000?'🔴 серверу очень плохо':mb>350||rpm>1200?'🟡 нагрузка высокая':'🟢 всё хорошо';
-  return `Онлайн: ${onlineCount()}\nЗарегистрировано: ${all.length}\nЗабанено: ${all.filter(u=>u.ban).length}\nПамять: ${mb} из 512 МБ\nЗапросов в минуту: ${rpm}\nРаботает: ${Math.round(process.uptime()/60)} мин\nСостояние: ${load}`;
+  const load=mb>450||rpm>9000?'🔴 серверу очень плохо':mb>350||rpm>5000?'🟡 нагрузка высокая':'🟢 всё хорошо';
+  return `Онлайн: ${onlineCount()}\nВ матче: ${room.size}\nЗарегистрировано: ${all.length}\nЗабанено: ${all.filter(u=>u.ban).length}\nПамять: ${mb} из 512 МБ\nЗапросов в минуту: ${rpm}\nРаботает: ${Math.round(process.uptime()/60)} мин\nСостояние: ${load}`;
 }
 function handle(text){
   if(text==='/start'){st=null;return'Панель управления'}
