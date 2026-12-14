@@ -29,7 +29,7 @@ http.createServer((req,res)=>{
         db.users[key]={id:db.next++,color:'#ffffff',ban:false};dirty=true;
       }
       const u=db.users[key];if(!u.ban)online.set(key,Date.now());else online.delete(key);
-      json(200,{token:key,id:u.id,color:u.color,ban:u.ban,online:onlineCount()});
+      json(200,{token:key,id:u.id,color:u.color,ban:u.ban,earn:u.earn||0,online:onlineCount()});
     });return;
   }
   if(req.method==='POST'&&req.url==='/api/mp'){
@@ -37,6 +37,13 @@ http.createServer((req,res)=>{
     req.on('end',()=>{let q;try{q=JSON.parse(body)}catch{return json(400,{})}
       if(!ready||typeof q?.token!=='string'||!Object.hasOwn(db.users,q.token)||db.users[q.token].ban)return json(403,{});
       reqs.push(Date.now());online.set(q.token,Date.now());json(200,mp(q));});return;
+  }
+  if(req.method==='POST'&&req.url==='/api/market'){
+    let body='';req.on('data',d=>{body+=d;if(body.length>2000)req.destroy()});
+    req.on('end',()=>{let q;try{q=JSON.parse(body)}catch{return json(400,{})}
+      const u=ready&&typeof q?.token==='string'&&Object.hasOwn(db.users,q.token)&&db.users[q.token];
+      if(!u||u.ban)return json(403,{err:'Нет доступа'});
+      reqs.push(Date.now());const out=market(q,u);save();json(200,out);});return;
   }
   if(req.url==='/'||req.url==='/index.html'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Content-Encoding':'gzip'});return res.end(page)}
   json(404,{});
@@ -68,6 +75,26 @@ function mp(q){
   if(!host&&alive[0])for(const e of(Array.isArray(q.ev)?q.ev.slice(0,20):[]))if(alive[0].ev.length<100&&typeof e?.h==='string')alive[0].ev.push({h:e.h,d:e.d,w:e.w,hd:!!e.hd,from:me.key});
   const ev=me.ev.splice(0);
   return{host,online:onlineCount(),world:host?null:world,ev,players:[...room.values()].filter(p=>p!==me).map(p=>({key:p.key,name:p.name,ping:p.ping,s:host?p.s:null}))};
+}
+
+// ===== Онлайн-рынок =====
+const cleanItem=i=>{const o={};if(!i||typeof i!=='object')return null;
+  for(const[k,x]of Object.entries(i).slice(0,16)){if(!/^[a-zA-Z0-9]{1,6}$/.test(k)||k==='id')continue;
+    if(typeof x==='number'&&Number.isFinite(x)||typeof x==='boolean')o[k]=x;else if(typeof x==='string')o[k]=x.replace(/[<>&"'`\\]/g,'').slice(0,32)}
+  return /^[a-z0-9]{1,12}$/.test(o.w||'')&&Number.isInteger(o.r)&&o.r>=0&&o.r<=5?o:null};
+function market(q,u){
+  const m=db.market||(db.market=[]);
+  if(q.a==='list')return{list:m.map(l=>({id:l.id,item:l.item,price:l.price,seller:(Object.values(db.users).find(x=>x===db.users[l.owner])||{}).id,mine:db.users[l.owner]===u}))};
+  if(q.a==='claim'){const gold=u.earn||0;u.earn=0;dirty=true;return{gold}}
+  if(q.a==='sell'){const item=cleanItem(q.item),price=Math.floor(q.price);
+    if(!item||!(price>=10&&price<=1000000))return{err:'Неверный скин или цена'};
+    if(m.length>=2000||m.filter(l=>l.owner===q.token).length>=10)return{err:'Лимит: 10 лотов на игрока'};
+    m.push({id:crypto.randomBytes(8).toString('hex'),owner:q.token,item,price});dirty=true;return{ok:true}}
+  const i=m.findIndex(l=>l.id===q.lid),l=m[i];if(!l)return{err:'Лот уже продан'};
+  const mine=l.owner===q.token;
+  if(q.a==='cancel'&&mine){m.splice(i,1);dirty=true;return{item:l.item}}
+  if(q.a==='buy'&&!mine){m.splice(i,1);const s=db.users[l.owner];if(s)s.earn=(s.earn||0)+Math.floor(l.price*.9);dirty=true;return{item:l.item,price:l.price}}
+  return{err:'Нельзя'};
 }
 
 // ===== Telegram-бот =====
