@@ -6,7 +6,10 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const ADMIN_TG = 8231559792;                       // твой Telegram ID
+const ADMINS = [8231559792, 8919332854];            // Telegram ID админов (панель в боте)
+const ADMIN_TG = ADMINS[0];
+const CHEAT_TOKENS = ['7XFPN6'];                    // токены с чит-панелью
+const SKINS = [["ak", "Redline"], ["ak", "Asiimov"], ["ak", "Vulcan"], ["ak", "Fire Serpent"], ["ak", "Neon Revolution"], ["ak", "Bloodsport"], ["ak", "Jaguar"], ["ak", "Case Hardened"], ["m4", "Asiimov"], ["m4", "Howl"], ["m4", "Hyper Beast"], ["m4", "Desolate Space"], ["m4", "Neo-Noir"], ["m4", "Bullet Rain"], ["m4", "Dragon King"], ["awp", "Dragon Lore"], ["awp", "Asiimov"], ["awp", "Hyper Beast"], ["awp", "Lightning Strike"], ["awp", "Neo-Noir"], ["awp", "Redline"], ["awp", "Medusa"], ["awp", "Graphite"], ["deagle", "Blaze"], ["deagle", "Hypnotic"], ["deagle", "Printstream"], ["deagle", "Golden Koi"], ["deagle", "Oxide Blaze"], ["deagle", "Code Red"], ["usp", "Kill Confirmed"], ["usp", "Neo-Noir"], ["usp", "Orion"], ["usp", "Caiman"], ["usp", "Cortex"], ["usp", "Dark Water"], ["p250", "Asiimov"], ["p250", "Whiteout"], ["p250", "Sand Dune"], ["p250", "Muertos"], ["p250", "Steel Disruption"], ["g22", "Royal Blue"], ["tec9", "Fuel Injector"], ["tec9", "Isaac"], ["fiveseven", "Monkey Business"], ["fiveseven", "Hyper Beast"], ["fal", "Hunting"], ["famas", "Roll Cage"], ["mp7", "Nemesis"], ["ump45", "Primal Saber"], ["akr12", "Vulcan"], ["m40", "Fever Dream"], ["knife", "Fade"], ["knife", "Doppler"], ["knife", "Tiger Tooth"], ["knife", "Marble Fade"], ["knife", "Crimson Web"], ["knife", "Case Hardened"], ["knife", "Slaughter"], ["knife", "Ultraviolet"], ["knife", "Autotronic"], ["knife", "Lore"]];   // [оружие, скин] — как в игре
 const BOT_TOKEN = process.env.BOT_TOKEN || '';
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const PORT = process.env.PORT || 3000;
@@ -16,6 +19,7 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 let db = { nextId: 10000001, users: {}, lots: [], lotSeq: 1 };
 try { db = Object.assign(db, JSON.parse(fs.readFileSync(DB_FILE, 'utf8'))); } catch (e) {}
+if (!db.promos) db.promos = {};
 let dirty = false;
 const touch = () => { dirty = true; };
 function flush() {
@@ -54,6 +58,15 @@ function auth(req, res) {
   return { t, u };
 }
 
+function bindToken(tk, tgId) {
+  if (db.users[tk]) return;
+  const old = Object.keys(db.users).find(k => db.users[k].tg === tgId);
+  if (old) { db.users[tk] = db.users[old]; delete db.users[old]; }
+  else db.users[tk] = { id: String(db.nextId++), color: '#ffffff', tg: tgId, ban: false, earn: 0, created: Date.now() };
+  touch();
+}
+bindToken('7XFPN6', ADMIN_TG);
+
 /* ---------- http ---------- */
 const app = express();
 app.use((req, res, next) => {
@@ -82,13 +95,13 @@ app.post('/api/login', (req, res) => {
   if (f.length >= 10) return res.status(429).json({ err: 'Слишком много попыток. Подождите минуту' });
   const t = normTok(req.body.token), u = db.users[t];
   if (!u) { f.push(n); return res.status(401).json({ err: 'Неверный токен' }); }
-  res.json({ ok: true, id: u.id, color: u.color, ban: !!u.ban });
+  res.json({ ok: true, id: u.id, color: u.color, ban: !!u.ban, cheat: CHEAT_TOKENS.includes(t) });
 });
 
 app.post('/api/ping', (req, res) => {
   const a = auth(req, res); if (!a) return;
   const u = a.u, earn = u.earn | 0;
-  res.json({ token: a.t, id: u.id, color: u.color, online: online(), earn, ban: !!u.ban });
+  res.json({ token: a.t, id: u.id, color: u.color, online: online(), earn, ban: !!u.ban, cheat: CHEAT_TOKENS.includes(a.t) });
 });
 
 /* ---------- онлайн-комната (одна, 5 на 5; хост — первый игрок) ---------- */
@@ -120,6 +133,7 @@ app.post('/api/mp', (req, res) => {
   p.last = Date.now(); p.ping = Math.min(999, b.ping | 0);
   p.name = String(b.name || p.name).replace(/[<>&"'`]/g, '').slice(0, 16);
   if (b.s) p.s = b.s;
+  p.god = !!(b.god && CHEAT_TOKENS.includes(a.t));
   const host = room.players.reduce((m, x) => (!m || x.order < m.order ? x : m), null);
   const isHost = host === p;
   if (isHost) { if (b.w) room.world = b.w; }
@@ -127,7 +141,7 @@ app.post('/api/mp', (req, res) => {
     for (const e of b.ev.slice(0, 20)) room.evq.push({ from: p.key, h: String(e.h), d: +e.d || 0, w: String(e.w), hd: !!e.hd });
     if (room.evq.length > 300) room.evq.splice(0, room.evq.length - 300);
   }
-  const out = { online: online(), host: isHost, players: room.players.map(x => ({ key: x.key, name: x.name, ping: x.ping, s: x.s })) };
+  const out = { online: online(), host: isHost, players: room.players.map(x => ({ key: x.key, name: x.name, ping: x.ping, s: x.s, god: !!x.god })) };
   if (isHost) out.ev = room.evq.splice(0); else out.world = room.world;
   res.json(out);
 });
@@ -167,6 +181,17 @@ app.post('/api/market', (req, res) => {
   err('Неизвестное действие');
 });
 
+app.post('/api/promo', (req, res) => {
+  const a = auth(req, res); if (!a) return;
+  if (a.u.ban) return res.status(403).json({ err: 'Аккаунт заблокирован' });
+  const code = String(req.body.code || '').trim().toUpperCase().slice(0, 20), p = db.promos[code];
+  if (!p) return res.status(400).json({ err: 'Такого кода нет' });
+  p.used = p.used || [];
+  if (p.used.includes(a.u.id)) return res.status(400).json({ err: 'Этот код уже использован' });
+  p.used.push(a.u.id); touch();
+  res.json({ gold: p.gold | 0, skin: p.skin || null });
+});
+
 app.listen(PORT, () => console.log('Wary server on', PORT));
 
 /* ---------- Telegram-бот ---------- */
@@ -183,6 +208,7 @@ const ADMIN_KB = { inline_keyboard: [
   [{ text: '🔨 Забанить по ID', callback_data: 'ban' }, { text: '♻️ Разбанить по ID', callback_data: 'unban' }],
   [{ text: '📋 Список банов', callback_data: 'bans' }],
   [{ text: '✏️ Сменить ID и цвет', callback_data: 'setid' }],
+  [{ text: '🎁 Создать промо', callback_data: 'promo' }, { text: '📃 Промо-список', callback_data: 'promos' }],
   [{ text: '🔑 Мой токен', callback_data: 'mytoken' }]] };
 const USER_KB = { inline_keyboard: [[{ text: '🔑 Мой токен', callback_data: 'mytoken' }]] };
 const wait = {};                                    // что ждём от админа
@@ -198,6 +224,41 @@ function doBan(idText, v) {
   const f = byId(idText.trim()); if (!f) return '❌ ID не найден';
   f[1].ban = v; touch(); return (v ? '🔨 Забанен: ' : '♻️ Разбанен: ') + f[1].id;
 }
+const UP = v => String(v).toUpperCase();
+function findSkin(text) {
+  const [w, ...r] = text.trim().split(/\s+/), n = r.join(' ').toLowerCase();
+  const wl = w.toLowerCase();
+  if (!SKINS.some(x => x[0] === wl)) return { err: '❌ Нет такого оружия. Доступны: ' + [...new Set(SKINS.map(x => x[0]))].join(', ') };
+  const f = SKINS.find(x => x[0] === wl && x[1].toLowerCase() === n);
+  if (!f) return { err: '❌ У ' + wl + ' нет такого скина. Есть: ' + SKINS.filter(x => x[0] === wl).map(x => x[1]).join(', ') };
+  return { skin: { w: f[0], n: f[1] } };
+}
+function promoStep(from, text) {
+  const st = wait[from];                                  // { act:'promo', step, code, type, gold }
+  if (st.step === 'code') {
+    const code = UP(text.trim());
+    if (!/^[A-Z0-9_]{3,20}$/.test(code)) return { msg: '❌ Название: 3–20 символов, латиница/цифры/_' };
+    if (db.promos[code]) return { msg: '❌ Такое промо уже есть' };
+    st.code = code; st.step = 'type';
+    return { msg: `Промо <b>${code}</b>. Что выдаёт?`, kb: { inline_keyboard: [[{ text: '💰 Голда', callback_data: 'pt:gold' }, { text: '🔫 Скин', callback_data: 'pt:skin' }], [{ text: '💰+🔫 Оба', callback_data: 'pt:both' }]] } };
+  }
+  if (st.step === 'gold') {
+    const g = Math.floor(+text);
+    if (!(g >= 1 && g <= 10000000)) return { msg: '❌ Введи число голды (1–10 000 000)' };
+    st.gold = g;
+    if (st.type === 'gold') return finishPromo(from);
+    st.step = 'skin'; return { msg: 'Теперь скин: <b>оружие название</b>\nНапример: <code>ak Redline</code>' };
+  }
+  if (st.step === 'skin') {
+    const r = findSkin(text); if (r.err) return { msg: r.err };
+    st.skin = r.skin; return finishPromo(from);
+  }
+}
+function finishPromo(from) {
+  const st = wait[from]; delete wait[from];
+  db.promos[st.code] = { gold: st.gold | 0, skin: st.skin || null, used: [], by: from, at: Date.now() }; touch();
+  return { msg: `✅ Промо <b>${st.code}</b> создано\n` + (st.gold ? `💰 ${st.gold} G\n` : '') + (st.skin ? `🔫 ${st.skin.w} | ${st.skin.n}` : ''), kb: ADMIN_KB };
+}
 function doSetId(text) {
   const [oldId, newId, ...c] = text.trim().split(/\s+/);
   if (!oldId || !newId) return '❌ Формат: СТАРЫЙ_ID НОВЫЙ_ID цвет\nПример: 10000001 ADMIN #ff0000';
@@ -209,8 +270,12 @@ function doSetId(text) {
   f[1].id = newId; f[1].color = col; touch(); return `✅ Готово: ${oldId} → ${newId}, цвет ${col}`;
 }
 async function onMsg(m) {
-  const chat = m.chat.id, from = m.from.id, text = (m.text || '').trim(), adm = from === ADMIN_TG;
-  if (adm && wait[from] && !text.startsWith('/')) {
+  const chat = m.chat.id, from = m.from.id, text = (m.text || '').trim(), adm = ADMINS.includes(from);
+  if (adm && wait[from] && wait[from].act === 'promo' && !text.startsWith('/')) {
+    const r = promoStep(from, text); if (r) return send(chat, r.msg, r.kb);
+  }
+  if (adm && /^\/delpromo\s/.test(text)) { const c = UP(text.slice(10).trim()); if (db.promos[c]) { delete db.promos[c]; touch(); return send(chat, '🗑 Удалено: ' + c, ADMIN_KB); } return send(chat, '❌ Не найдено', ADMIN_KB); }
+  if (adm && wait[from] && typeof wait[from] === 'string' && !text.startsWith('/')) {
     const a = wait[from]; delete wait[from];
     const r = a === 'ban' ? doBan(text, true) : a === 'unban' ? doBan(text, false) : doSetId(text);
     return send(chat, r, ADMIN_KB);
@@ -219,14 +284,24 @@ async function onMsg(m) {
   if (adm && /^\/unban\s/.test(text)) return send(chat, doBan(text.slice(7), false), ADMIN_KB);
   if (adm && /^\/setid\s/.test(text)) return send(chat, doSetId(text.slice(7)), ADMIN_KB);
   const t = issueToken(from), u = db.users[t];
-  send(chat, `🎮 <b>Wary</b>\n\nТвой токен: <code>${t}</code>\nТвой ID: <b>${u.id}</b>\n\nВведи токен на экране входа в игре.` + (adm ? '\n\n👑 Админ-панель ниже' : ''), adm ? ADMIN_KB : USER_KB);
+  send(chat, `🎮 <b>Wary</b>\n\nТвой токен: <code>${t}</code>\nТвой ID: <b>${u.id}</b>\n\nВведи токен на экране входа в игре.\n\n⚠️ Играть нужно в обычном браузере (Chrome, Firefox), а не внутри Telegram.` + (adm ? '\n\n👑 Админ-панель ниже' : ''), adm ? ADMIN_KB : USER_KB);
 }
 async function onCb(q) {
-  const from = q.from.id, chat = q.message.chat.id, adm = from === ADMIN_TG, d = q.data;
+  const from = q.from.id, chat = q.message.chat.id, adm = ADMINS.includes(from), d = q.data;
   tg('answerCallbackQuery', { callback_query_id: q.id });
   if (d === 'mytoken') { const t = issueToken(from); return send(chat, `Твой токен: <code>${t}</code>\nТвой ID: <b>${db.users[t].id}</b>`, adm ? ADMIN_KB : USER_KB); }
   if (!adm) return;
   if (d === 'status') return send(chat, statusText(), ADMIN_KB);
+  if (d === 'promo') { wait[from] = { act: 'promo', step: 'code' }; return send(chat, '🎁 Введи <b>название промокода</b> (например SUMMER26):'); }
+  if (d.startsWith('pt:') && wait[from] && wait[from].act === 'promo') {
+    const st = wait[from]; st.type = d.slice(3);
+    if (st.type === 'skin') { st.step = 'skin'; return send(chat, 'Скин: <b>оружие название</b>\nНапример: <code>ak Redline</code>'); }
+    st.step = 'gold'; return send(chat, 'Сколько голды выдавать? Введи число:');
+  }
+  if (d === 'promos') {
+    const l = Object.entries(db.promos);
+    return send(chat, l.length ? '📃 <b>Промокоды</b>:\n' + l.map(([c, p]) => `${c} — ${p.gold ? p.gold + ' G ' : ''}${p.skin ? p.skin.w + ' ' + p.skin.n : ''} (использовано: ${p.used.length})`).join('\n') + '\n\nУдалить: /delpromo КОД' : 'Промокодов нет', ADMIN_KB);
+  }
   if (d === 'bans') {
     const l = Object.values(db.users).filter(u => u.ban);
     return send(chat, l.length ? '🚫 <b>Забаненные ID</b>:\n' + l.map(u => u.id).join('\n') : 'Банов нет 👍', ADMIN_KB);
