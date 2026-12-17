@@ -284,7 +284,7 @@ async function onMsg(m) {
   if (adm && /^\/unban\s/.test(text)) return send(chat, doBan(text.slice(7), false), ADMIN_KB);
   if (adm && /^\/setid\s/.test(text)) return send(chat, doSetId(text.slice(7)), ADMIN_KB);
   const t = issueToken(from), u = db.users[t];
-  send(chat, `🎮 <b>Wary</b>\n\nТвой токен: <code>${t}</code>\nТвой ID: <b>${u.id}</b>\n\nВведи токен на экране входа в игре.\n\n⚠️ Играть нужно в обычном браузере (Chrome, Firefox), а не внутри Telegram.` + (adm ? '\n\n👑 Админ-панель ниже' : ''), adm ? ADMIN_KB : USER_KB);
+  send(chat, `🎮 <b>Wary</b>\n\nТвой токен: <code>${t}</code>\nТвой ID: <b>${u.id}</b>\n\nВведи токен на экране входа в игре.` + (adm ? '\n\n👑 Админ-панель ниже' : ''), adm ? ADMIN_KB : USER_KB);
 }
 async function onCb(q) {
   const from = q.from.id, chat = q.message.chat.id, adm = ADMINS.includes(from), d = q.data;
